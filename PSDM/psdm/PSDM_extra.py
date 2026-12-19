@@ -173,7 +173,7 @@ def build_large_scale_column(column_info=None, L=None, diam=None, flrt=None,
         if particle_diameter != None:
             if type(particle_diameter) == list and len(particle_diameter) == 2:
                 value, unit = particle_diameter
-                lc_obj.loc['part_diam', 'value'] = _length_convert2cm(value, unit)
+                lc_obj.loc['part_diam', 'value'] = _length_convert2cm(value, unit) / _length_convert2cm(1, 'mm')
             else:
                 lc_obj.loc['part_diam', 'value'] = particle_diameter
         elif mesh != None:
@@ -248,15 +248,15 @@ def calc_RSSCT_specs(lc_obj, column_diameter=1.,
 
     if mesh != None and particle_diameter == None:
         part_diam = calc_mesh_diameter(mesh=mesh)
-        sc_obj.loc['particle diameter (mm)'] = part_diam
+        sc_obj.loc['particle diameter (mm)', 'value'] = part_diam
         info_avail = True
     elif particle_diameter != None:
         if type(particle_diameter) == list and len(particle_diameter) == 2:
             value, unit = particle_diameter
-            sc_obj.loc['particle diameter (mm)'] = _length_convert2cm(value, unit) *\
-                                                   _length_convert2cm(1, 'mm')
+            sc_obj.loc['particle diameter (mm)', 'value'] = _length_convert2cm(value, unit) /\
+                                                            _length_convert2cm(1, 'mm')
         else:
-            sc_obj.loc['particle diameter (mm)'] = particle_diameter
+            sc_obj.loc['particle diameter (mm)', 'value'] = particle_diameter
         info_avail = True
     else:
         info_avail = False
@@ -286,7 +286,7 @@ def calc_RSSCT_specs(lc_obj, column_diameter=1.,
 
         sc_obj.loc['mass (g)', 'value'] = col_volume * lc_obj['value']['density']
 
-        sc_obj.loc['Volume Water Needed (L)'] = sc_obj['value']['duration (d)'] *\
+        sc_obj.loc['Volume Water Needed (L)', 'value'] = sc_obj['value']['duration (d)'] *\
                                                 sc_obj['value']['Q (ml/min)'] /\
                                                 _time_convert2day(1, 'min') /\
                                                 _flrt_convert2cm3min(1, 'lpm')

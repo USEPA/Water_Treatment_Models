@@ -203,7 +203,7 @@ class ecm():
             error2 = np.sum((np.diag(self.cratio) - peak_conc)**2)
 
             
-            tmp = error1 * error2 * 1e5
+            tmp = (error1 + error2) * 1e5
 
             return tmp
 

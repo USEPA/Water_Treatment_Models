@@ -206,6 +206,7 @@ class PSDM():
             self.carbon = column_data['carbonID']
         else:
             self.carbon = column_data.name
+        self.effluent = column_data['effluentID'] if 'effluentID' in column_data.index else self.carbon
         self.duration = kw.get('duration',\
                                np.max(rawdata_df.index.values))
         #calculate other fixed values
@@ -230,12 +231,10 @@ class PSDM():
         self.brk_type = kw.get('break_type','calc')
         self.brk_df = kw.get('brk_df', None)
         if self.brk_type == 'force': # self.brk_df != None and 
-            self.brk_df['breakday'][self.brk_df['breakday']=='assume']=3000
-            self.brk_df['breakday'][self.brk_df['breakday']=='est']=2000
-            self.brk_df['breakday'][self.brk_df['breakday']=='no']=1000
-            for i in self.brk_df.index:
-                self.brk_df.iloc[i]['breakday'] = \
-                int(self.brk_df.iloc[i]['breakday']) #convert everything to interger
+            self.brk_df.loc[self.brk_df['breakday']=='assume', 'breakday'] = 3000
+            self.brk_df.loc[self.brk_df['breakday']=='est', 'breakday'] = 2000
+            self.brk_df.loc[self.brk_df['breakday']=='no', 'breakday'] = 1000
+            self.brk_df['breakday'] = self.brk_df['breakday'].astype(int) #convert everything to integer
                 
         #filter
         self.compounds = kw.get('compounds',
@@ -890,8 +889,8 @@ class PSDM():
                     for xn in xn_range:
                         self.test_range = np.array([k*k_mult[xn]])
                         self.xn_range = np.array([xn])
-                        self.k_data.loc['K'][compound] = k * k_mult[xn]
-                        self.k_data.loc['1/n'][compound] = xn * 1
+                        self.k_data.loc['K', compound] = k * k_mult[xn]
+                        self.k_data.loc['1/n', compound] = xn * 1
                         
                         comp, k_v, xn_v, ssqs, md = self.run_psdm_kfit(compound)
                         data_store.append([k, xn_v, ssqs.values[0][0]])
@@ -1006,8 +1005,8 @@ class PSDM():
                                  index=['Re','K','1/n','ssq','ebct','sf'])
                     data_tmp.to_excel(writer, 'parameters')
             
-            self.k_data[compound]['K'] = best_val_k
-            self.k_data[compound]['1/n'] = best_val_xn
+            self.k_data.loc['K', compound] = best_val_k
+            self.k_data.loc['1/n', compound] = best_val_xn
 
         self.xn_range = orig_xn_range
         self.test_range = orig_test_range
@@ -1092,8 +1091,9 @@ class PSDM():
                 ## calculate estimate
                 brk_day = self.k_data[compound]['brk']
                 comp_fouling = self.fouling_dict[compound]
-                integral, _ = quad(comp_fouling, 0, brk_day) #ignore error from quad
-                return brk_day/integral
+                brk_day_min = brk_day * self.t_mult
+                integral, _ = quad(comp_fouling, 0, brk_day_min) #ignore error from quad
+                return brk_day_min/integral
 
         ## store some initial conditions
         opt_flg = self.optimize_flag
@@ -1104,7 +1104,7 @@ class PSDM():
         self.optimize_flag = False
         
         file_name = file_name.replace(' ', '_') #removes spacing for underscore
-        if file_name[-1] != '-' or file_name[-1] != '_':
+        if file_name and file_name[-1] != '-' and file_name[-1] != '_':
             file_name += '_' #adds spacer underscore to filename
             
         for compound in self.compounds:  ## search all compounds
@@ -1418,6 +1418,7 @@ class PSDM():
             
             ds_v = epor * difl * cb0 * psdfr / (tortu * 1e3 * rhop * molar_k*(cb0**xn_v))
             
+            user_ds = set()
             for cdx in self.mass_transfer.columns:
                 if self.mass_transfer[cdx]['kf'] > 0.:
                     kf_v[cdx] = self.mass_transfer[cdx]['kf']
@@ -1427,17 +1428,21 @@ class PSDM():
                     dp_v[cdx] /= tortu ## now adjust for tortuosity ## Diyuan Wang
                 if self.mass_transfer[cdx]['ds'] > 0.:
                     ds_v[cdx] = self.mass_transfer[cdx]['ds']
-                    ### should this be before or after the fouling? 
+                    user_ds.add(cdx)
             
             if water_type != 'Organic Free':
-                ds_v *= 1e-30  #original code =1e-30, but this caused instability
+                # Preserve AdDesignS fouling default (suppress surface diffusion) unless user explicitly supplied ds
+                for cdx in ds_v.index:
+                    if cdx not in user_ds:
+                        ds_v.loc[cdx] *= 1e-30
             
             ## save input values for later use
             self.mass_transfer_data.loc['kf'] = kf_v
             self.mass_transfer_data.loc['dp'] = dp_v * 1
             self.mass_transfer_data.loc['ds'] = ds_v
             
-            d = (ds_v/dp_v)[self.compounds] 
+            dp_0 = dp_v * tortu
+            d = (ds_v/dp_0)[self.compounds] 
             
             qe = molar_k * cb0**xn_v
             qte = qe.sum()
@@ -1448,21 +1453,21 @@ class PSDM():
             dgt = dg.sum()
             dg1 = 1. + dgt
             dgI = 1.0/dg
-            edd = dgt/dg #dgt changed from dg1
+            edd = dg1/dg
             
             ym = qe/qte
             
             eds = (ds_v*dgs*tau/(rad**2))[self.compounds]
             eds[eds < 1e-130] = 1e-130 #set lower limit of eds
-            edp = (dp_v*tortu*dgp*tau/(rad**2))[self.compounds] ## added tortu here to correct double count error, JBB
+            edp = (dp_0*dgp*tau/(rad**2))[self.compounds]
                         
             # from orthog(n)
             beds = (eds + d*edp) * edd
-            bedp = edp * (1. - d) * edd
+            bedp = edp * edd
             
             #depends on kf
             st = (kf_v * (1. -ebed) * tau/(ebed*rad))[self.compounds]
-            stdv = st * dgt     # dgt changed from dg1
+            stdv = st * dg1
             
             #convert to dimensionless
             tconv = 60./(tau*dg1)
@@ -1516,7 +1521,7 @@ class PSDM():
                                 fill_value = 'extrapolate') 
                 
                 cinfA[i] = cinf(time_temp)
-                facA[i] = (1./tortu-d[comp])/(1.-d[comp])
+                facA[i] = 1./tortu - d[comp]
                 foulFA[i] = (1./self.fouling_dict[comp](time_temp))**xni[comp]
             
             cinfA = cinfA.transpose()
@@ -1568,7 +1573,11 @@ class PSDM():
                 cpore2 = np.multiply(foul_fac, cpore2)
                 cpore2[qte2 <= 0.] = 0.
                 cpore2[yt0_2 <= 0.] = 0. #yt0_c
-                cpore2[xni_vA*np.asarray(q0_2).astype(np.float64) < -20] = 0.
+                q0_f = np.asarray(q0_2, dtype=np.float64)
+                log_q0 = np.full(q0_f.shape, -np.inf)
+                pos_q0 = q0_f > 0.
+                log_q0[pos_q0] = np.log(q0_f[pos_q0])
+                cpore2[xni_vA*log_q0 < -700] = 0.  # IEEE-754 underflow guard without stalling BDF near atol
                                         
                 cpore_tmp2 = cpore2[:,nc-1]              
                 cpore_tmp2[cpore_tmp2 < 0.] = 0.
@@ -1703,15 +1712,26 @@ class PSDM():
                 ### use precalculated k_multipliers
                 k_mult = {i: self.k_by_xn_factor[compound](i) for i in self.xn_range}
             
+            best_ssq = np.inf
+            best_results = None
             for i in self.test_range:
-                for xn in self.xn_range:
-                    self.k_data.loc['1/n', compound] = xn
-                    self.k_data.loc['K', compound] = k_mult[xn] * i
+                for xn_val in self.xn_range:
+                    self.k_data.loc['1/n', compound] = xn_val
+                    self.k_data.loc['K', compound] = k_mult[xn_val] * i
                     
-                    results = self.run_psdm()
+                    run_results = self.run_psdm()
                     
-                    ssq = ((results[compound](ssq_xs) - f_eff(ssq_xs))**2).sum() ## returns sum of squares for assumed daily data with linear interpolated effluent
-                    ssqs.loc[i, xn] =ssq
+                    ssq = ((run_results[compound](ssq_xs) - f_eff(ssq_xs))**2).sum() ## returns sum of squares for assumed daily data with linear interpolated effluent
+                    ssqs.loc[i, xn_val] = ssq
+                    if ssq < best_ssq:
+                        best_ssq = ssq
+                        k = k_mult[xn_val] * i
+                        xn = xn_val
+                        best_results = run_results
+
+            if best_results is not None:
+                results = pd.DataFrame(best_results[compound].y, index=best_results[compound].x,
+                                       columns=[compound])
            
         else:
             if self.k_data_input_type == list:
@@ -1719,11 +1739,13 @@ class PSDM():
                     ### This means nothing was input and input occured through test_range and xn_range
                     self.k_data.loc['1/n', compound] = self.xn_range[0]
                     self.k_data.loc['K', compound] = self.test_range[0]
+                    k = self.test_range[0]
+                    xn = self.xn_range[0]
                     
                     results = self.run_psdm()
                     
                     ssq = ((results[compound](ssq_xs) - f_eff(ssq_xs))**2).sum() ## returns sum of squares for assumed daily data with linear interpolated effluent
-                    ssqs.loc[self.test_range[0], self.xn_range[0]] = ssq
+                    ssqs.loc[k, xn] = ssq
                     
                     results = pd.DataFrame(results[compound].y, index=results[compound].x,
                                            columns=[compound])
@@ -1736,8 +1758,8 @@ class PSDM():
                    
                     k = self.k_data[compound]['K']
                     xn = self.k_data[compound]['1/n']
-                    ssqs = pd.DataFrame(ssq, index=[xn],
-                                            columns=[k])
+                    ssqs = pd.DataFrame(ssq, index=[k],
+                                            columns=[xn])
                    
                     results = pd.DataFrame(results[compound].y, index=results[compound].x,
                                            columns=[compound])
@@ -1750,8 +1772,8 @@ class PSDM():
                 
                 k = self.k_data[compound]['K']
                 xn = self.k_data[compound]['1/n']
-                ssqs = pd.DataFrame(ssq, index=[xn],
-                                    columns=[k])
+                ssqs = pd.DataFrame(ssq, index=[k],
+                                    columns=[xn])
                 
                 results = pd.DataFrame(results[compound].y, index=results[compound].x,
                                        columns=[compound])
@@ -1783,16 +1805,20 @@ class PSDM():
         self.data_df = self.data_bup.transpose().loc[idx[:, compound], :].transpose()
         
         ssqs_xs = self.data_df.index 
-        f_eff = interp1d(ssqs_xs, self.data_df[self.carbon, compound], fill_value='extrapolate')
+        eff_col = self.carbon if (self.carbon, compound) in self.data_df.columns else self.effluent
+        f_eff = interp1d(ssqs_xs, self.data_df[eff_col, compound], fill_value='extrapolate')
 
-        mol_vol = self.k_data[compound]['MolarVol']
-        mw = self.k_data[compound]['MW']
+        mol_vol = self.comp_df[compound]['MolarVol']
+        mw = self.comp_df[compound]['MW']
         molar_k = self.k_data[compound]['K'] / mw / ((1. / mw) ** self.k_data[compound]['1/n'])
 
-        cb0 = self.data_df[self.influent, compound][0] * self.mass_mul / mw
+        cb0 = self.data_df[self.influent, compound].loc[0] * self.mass_mul / mw
+        if cb0 == 0.:
+            cb0 = 1.
 
+        tortu = self.tortu if self.water_type == 'Organic Free' else 1.0
         difl = 13.26e-5/(((self.vw * 100.)**1.14)*(mol_vol**0.589)) #vb=mol_vol ### should vw exponent be 1.4 or 1.14? 
-        ds_base = self.epor * difl * cb0 * self.psdfr / (1e3 * self.rhop * cb0**self.k_data[compound]['1/n'])
+        ds_base = self.epor * difl * cb0 * self.psdfr / (tortu * 1e3 * self.rhop * molar_k * cb0**self.k_data[compound]['1/n'])
 
         # tests = self.test_range
         tests = np.linspace(1e-10, 1, num=30)
@@ -1800,8 +1826,10 @@ class PSDM():
         ssq_xs = np.arange(self.k_data[compound]['brk']) ## only consider through breakthrough, old: np.max(self.data_df.index))
 
         ssqs = pd.Series(index=tests) ## only consider test range in ds direction
-        best_ssq = 1e20 ## big initial value
+        best_ssq = np.inf ## big initial value
         best_factor = 1
+        best_val_ds = ds_base
+        results_out = None
 
         ### Ds fit only used for fitting, so ignore self.optimize_flag
         for factor in tests: ### need to swap out
@@ -1901,7 +1929,7 @@ class PSDM():
             self.__reset_column_values()
             k_data_loop = self.k_data.copy()
             self.mass_transfer = calced_mass_transfer.copy() ## this always fixes mass transfer to original system flowrates... TODO: is that a problem?
-            data = self.data_df
+            data = self.data_df.copy()
             
             for key in test.keys(): ## this should be a dictionary... 
                 
@@ -1934,17 +1962,22 @@ class PSDM():
                         ## resize column to make sure apparent density doesn't exceed rhof
                         
                 if key == 'C': ## adjust influent concentration
-                    data[self.influent] *= test[key] 
+                    for col_c in data.columns:
+                        if col_c[0] == self.influent:
+                            data.loc[:, col_c] = data.loc[:, col_c] * test[key]
                     self.data_df = data.copy()  # overwritten if "single=True", but used by competitive if not.
-                    self.k_data.loc['AveC'] *= test[key] ## adjust average C for molar K adjustment
+                    k_data_loop.loc['AveC'] *= test[key] ## adjust average C for molar K adjustment
                 
                 if key == 'qn':  ### adjust capicity (q's) impact on 1/n
                     
-                    qs = self.k_data.loc['q'] * test[key]
-                    cs = self.k_data.loc['AveC']
-                    ks = self.k_data.loc['K']
+                    qs = k_data_loop.loc['q'] * test[key]
+                    cs = k_data_loop.loc['AveC']
+                    ks = k_data_loop.loc['K']
                     
-                    self.k_data.loc['1/n'] = np.log(qs / ks) / np.log(cs * self.mass_mul)
+                    cs_scaled = cs * self.mass_mul
+                    for comp_q in k_data_loop.columns:
+                        if qs[comp_q] > 0 and ks[comp_q] > 0 and cs_scaled[comp_q] > 0 and cs_scaled[comp_q] != 1.0:
+                            k_data_loop.loc['1/n', comp_q] = np.log(qs[comp_q] / ks[comp_q]) / np.log(cs_scaled[comp_q])
         
             ### calculate updated values if uncertainty has changed these values
             #calculate other fixed values
@@ -1984,8 +2017,8 @@ class PSDM():
                         lower = np.minimum(self.uncertainty_results['lower'][comp].values, temp_results[comp](self.results.index))
                         upper = np.maximum(self.uncertainty_results['upper'][comp].values, temp_results[comp](self.results.index))
                         
-                        self.uncertainty_results.loc[idx[:, ('lower', comp)]] = lower * 1
-                        self.uncertainty_results.loc[idx[:, ('upper', comp)]] = upper * 1 ## store results in dataframe
+                        self.uncertainty_results.loc[:, ('lower', comp)] = lower * 1
+                        self.uncertainty_results.loc[:, ('upper', comp)] = upper * 1 ## store results in dataframe
                     
             else: ## run as multi-competitive
             ## TODO: Still need to test this, but it should work...
@@ -1994,15 +2027,13 @@ class PSDM():
                 temp_results = self.run_psdm() ## run simulation, returns dictionary of interpolating functions
                     
                 for comp in temp_results.keys(): ## store results in dataframe
-                    self.results[comp] = temp_results[comp](self.results.index)
-                    
                     if compare_bounds:
                         ## only check if uncertainty is modeled
                         lower = np.minimum(self.uncertainty_results['lower'][comp].values, temp_results[comp](self.results.index))
                         upper = np.maximum(self.uncertainty_results['upper'][comp].values, temp_results[comp](self.results.index))
                         
-                        self.uncertainty_results['lower'][comp] = lower
-                        self.uncertainty_results['upper'][comp] = upper ## store results in dataframe
+                        self.uncertainty_results.loc[:, ('lower', comp)] = lower
+                        self.uncertainty_results.loc[:, ('upper', comp)] = upper ## store results in dataframe
             
         ### end uncertainty loop ##########################################################################
 
@@ -2058,7 +2089,7 @@ class PSDM():
         orig_xn_range = self.xn_range * 1.
         self.optimize_flag = False
         
-        num_processes = self.processes - 2
+        num_processes = max(1, self.processes - 2)
         
         k_range = self.test_range
         xn_range = self.xn_range
@@ -2147,8 +2178,8 @@ class PSDM():
                                       index=['Re','K','1/n','ssq','ebct','sf'])
                         data_tmp.to_excel(writer, 'parameters')
                 
-                self.k_data[compound]['K'] = best_val_k * 1
-                self.k_data[compound]['1/n'] = best_val_xn * 1
+                self.k_data.loc['K', compound] = best_val_k * 1
+                self.k_data.loc['1/n', compound] = best_val_xn * 1
 
         self.xn_range = orig_xn_range
         self.test_range = orig_test_range
