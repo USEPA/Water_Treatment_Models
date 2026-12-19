@@ -683,20 +683,23 @@ server <- function(input, output, session) {
           units = c(input$denunits, NaN, input$radunits)
         )
 
-        df <- as.data.frame(R_run_PAC(contactor_session, pac_session, compounddat(), input$nrv))
+        comp_df <- compounddat()
+        comp_names <- colnames(comp_df)[-1]
+        units_row <- comp_df[which(comp_df[[1]] == "C0_units"), -1, drop = FALSE]
+        c0_row <- comp_df[which(comp_df[[1]] == "C0"), -1, drop = FALSE]
+        c0_lookup <- setNames(
+          unname(mass_conv[as.character(unlist(units_row[1, , drop = FALSE]))]) *
+            as.numeric(unlist(c0_row[1, , drop = FALSE])),
+          comp_names
+        )
+
+        df <- as.data.frame(R_run_PAC(contactor_session, pac_session, comp_df, input$nrv))
         df$time <- as.numeric(rownames(df))
         df <- pivot_longer(df, cols = !time, names_to = "name", values_to = "conc")
         df$conc <- as.numeric(unlist(df$conc))
-        
-        ## precalculate C/C0
-        convert_array <- vector(mode="numeric", length=dim(df)[2]-1)
-        units_map <- compounddat()[compounddat()[1] == "C0_units"]
-        c0_map <- compounddat()[compounddat()[1] == "C0"]
-        for (idx in 1:(dim(df)[2]-1)) {
-          convert_array[idx] <- mass_conv[units_map[idx+1]] * as.numeric(c0_map[idx+1])
-        }
-        alt_conc_int <- mapply('/', df$conc, convert_array)
-        df$cc0 <- as.numeric(unlist(alt_conc_int))
+
+        ## precalculate C/C0 by matching compound name
+        df$cc0 <- df$conc / unname(c0_lookup[df$name])
         
         df <- df[order(factor(df$name, levels = colnames(compounddat()))), ]
         
