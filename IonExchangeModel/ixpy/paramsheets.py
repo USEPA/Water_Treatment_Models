@@ -350,9 +350,12 @@ def conv_params(data_in, u_in, u_out, conv_fn):
         cf, u_in[u], u_out[u] = tmp_conv_fn(u_in[u], u_out[u], u, u)
         try:
             data_in.loc[u, 'value'] *= cf
-        except:
-            # Compatability for Shiny model input files
-            data_in.loc[u, 'value'] = cf # Calculate cf correctly and replace old value
+        except TypeError:
+            # Compatibility for Shiny model input files where 'time' stores a unit string
+            if u == 'time' and isinstance(data_in.loc[u, 'value'], str):
+                data_in.loc[u, 'value'] = cf
+            else:
+                raise
         data_in.loc[u, 'units'] = u_out[u]        
         
     return data_in

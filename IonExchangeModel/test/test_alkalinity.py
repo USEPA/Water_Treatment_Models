@@ -13,16 +13,18 @@ import numpy as np
 DATA_DIR = os.path.join(os.path.dirname(__file__), 'data')
 
 # =============================================================
-# Referent values at pH in the range from 8.3 to 6.0
-# 100 mg CaCO3 as mg HCO3-  # XXX: meq HCO3- ?
-# 2.5 meq CaCO3 as meq HCO3-
+# Reference values at pH in the range from 8.3 to 6.0
+# Carbonate alkalinity fraction alpha_1 / (alpha_1 + 2 * alpha_2)
+# with pK1 = 6.42, pK2 = 10.43 (15 deg C):
+# 100 mg/L CaCO3 (1.99820 meq/L) as meq/L HCO3-
+# 2.5 meq/L CaCO3 as meq/L HCO3-
 # =============================================================
 
-ref_mg = [1.95788, 1.94614, 1.92026, 1.87435, 1.79931,
-          1.68378, 1.51777, 1.29989, 1.04502, 0.78395, 0.55042]
+ref_mg = [1.96901, 1.98091, 1.98798, 1.99217, 1.99465,
+          1.99611, 1.99697, 1.99747, 1.99777, 1.99795, 1.99805]
 
-ref_meq = [2.44955, 2.43486, 2.40248, 2.34504, 2.25116,
-           2.10662, 1.89892, 1.62632, 1.30745, 0.98082, 0.68865]
+ref_meq = [2.46348, 2.47836, 2.48721, 2.49246, 2.49555,
+           2.49738, 2.49846, 2.49909, 2.49946, 2.49968, 2.49981]
 
 
 class AlkalinityTestSuite(unittest.TestCase):
