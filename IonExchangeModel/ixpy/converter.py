@@ -1,8 +1,11 @@
 import pandas as pd
 import numpy as np
 
+from .paramsheets import conv_conc
+
 min_per_day = 24 * 60
 s_per_day = min_per_day * 60
+_SUPPORTED_CONC_UNITS = ('meq', 'mg', 'ug', 'ng', 'mgN', 'mgC', 'eq', 'g')
 
 def conv_iex_u(u, t, ions):
     ## Converter function to produce easier to handle DataFrames
@@ -14,25 +17,21 @@ def conv_iex_u(u, t, ions):
 
     num_compounds = len(ions.index)
     for i in range(num_compounds):
-        factor = 1 ## assumes meq 
         comp_name = ions.index[i]
+        row = ions.loc[comp_name]
+        unit = row['units']
+        if unit not in _SUPPORTED_CONC_UNITS:
+            raise ValueError(f"Unsupported concentration unit {unit!r} for {comp_name!r}")
 
-        if ions.loc[comp_name]['units'] == 'ug':
-            factor = ions.loc[comp_name]['mw'] * 1e3 ## meq -> ug/L
-        elif ions.loc[comp_name]['units'] == 'ng':
-            factor = ions.loc[comp_name]['mw'] * 1e6 ## meq -> ng/L
-        elif ions.loc[comp_name]['units'] == 'mg':
-            factor = ions.loc[comp_name]['mw'] * 1 ## meq -> mg/L
-        else: 
-            factor = (ions.loc[comp_name]['mw'] / ions.loc[comp_name]['valence']) / 1000.
-        ### what about mgC, mgN units??? 
-        ## TODO: >>
-        
-        ix_df[comp_name] = u[0, i, -1, :] * factor ### returned as meq... need to add smarter conversion
-        
-        
-        # else:
-            # ix_df[ions['name'][i]] = u[0, i, -1, :]
+        factor, _, _ = conv_conc(
+            'meq',
+            unit,
+            comp_name,
+            comp_name,
+            MW=float(row['mw']),
+            val=float(row['valence']),
+        )
+        ix_df[comp_name] = u[0, i, -1, :] * factor
         
     ix_df[ix_df <= 0] = 1e-16 ## make negatives or 0's very small, numerical stability
 

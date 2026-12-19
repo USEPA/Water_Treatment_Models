@@ -215,7 +215,7 @@ class PSDMIXbatch:
             aa = (q_s[dv_idx] / Kxc[dv_idx]).sum() / q_s[PRESAT]**2
             bb = (q_s[mv_idx] / Kxc[mv_idx]).sum() / q_s[PRESAT] + 1
             cc = -CT
-            Cc_eq = (-bb + np.sqrt(bb**2 - 4 * aa * cc))/(2*aa)
+            Cc_eq = 2 * cc / (-bb - np.sqrt(bb**2 - 4 * aa * cc))
            
             Ceq[:] = q_s[:]/Kxc[:]*(Cc_eq/q_s[0])**valences[:]
                 

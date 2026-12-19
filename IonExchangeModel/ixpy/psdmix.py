@@ -383,33 +383,34 @@ class PSDMIX(HSDMIX):
         if not np.allclose(u[SURF, :, :, :].sum(axis=0), Y, rtol=0.01):
             print('WARNING: Sum of resin concentrations is not Y!')
             
-        if np.any(u[:, :, :, -1] < 0):
+        if np.any(u < 0):
             print('WARNING: Negative concentrations detected!')      
         
         return (t, u)
 
     def model_uncertainty_PSDM(self, resin_capacity=10, Ds='None', kL='None', flrt='None', c0='None', Kxc='None', L='None', Dp='None', ebed='None', epor='None'):
-        obj_copy = copy.deepcopy(self)
+        base_model = copy.deepcopy(self)
 
-        duration = self.Cin_t.index[-1]
-        
         ## adjust tvals for evaluations based on the time multiplier. Reset things to hours.
-        if self.time_mult == 3600:
-            tvals = np.arange(0, duration+1, 12) ## currently set at every hour
-        else: ## assumes days
-            self.Cin_t.index *= 24
-            tvals = np.arange(0, duration*24 + 1, 12)
-            self.time_mult = 3600.
-            self.params.loc['time'] = 3600.
+        if base_model.time_mult != 3600.:
+            to_hours = base_model.time_mult / 3600.
+            base_model.Cin_t.index = base_model.Cin_t.index * to_hours
+            base_model.time_mult = 3600.
+            base_model.params.loc['time'] = 3600.
+
+        duration = base_model.Cin_t.index[-1]
+        tvals = np.arange(0, duration + 1e-9, 12) ## evaluated every 12 hours
+        tvals = tvals[tvals <= duration]
         
         ## set up output dataframe that stores results
-        m_idx = [(i, j) for i in ['base', 'upper', 'lower'] for j in self.ions.index ]
+        m_idx = [(i, j) for i in ['base', 'upper', 'lower'] for j in base_model.ions.index ]
         midx = pd.MultiIndex.from_tuples(m_idx)
         output_df = pd.DataFrame(columns=midx, index=np.round(tvals/24, 2))
         
         ## run base case
-        t, u = self.solve(t_eval=tvals, const_Cin=False, OCFE=False)
-        converted_df = conv_iex_u(u, t, self.ions)
+        trial = copy.deepcopy(base_model)
+        t, u = trial.solve(t_eval=tvals, const_Cin=False, OCFE=False)
+        converted_df = conv_iex_u(u, t, trial.ions)
 
         output_df['base'] = converted_df
         
@@ -428,39 +429,46 @@ class PSDMIX(HSDMIX):
         ## TODO: add a simulation where all uncertainties are calculated together???
 
         for test in test_uncertainty:
-            self = copy.deepcopy(obj_copy)  ## reset column
+            trial = copy.deepcopy(base_model)  ## reset column
 
             for key, value in test.items(): ## should be a dictionary
                 if key == 'capacity': #Resin Capacity
-                    # print(self.params)
-                    self.params.loc['Qf'] *= value
-                    self.params.loc['Q'] *= value ## not sure if we need to update just Q or just Qf, or both... TODO: Check with Levi
+                    if 'Qf' in trial.params.index:
+                        trial.params.loc['Qf'] *= value
+                    trial.params.loc['Q'] *= value
                 if key == 'ebed': #Bed Porosity
-                    self.params.loc['EBED'] *= value    
+                    trial.params.loc['EBED'] *= value    
                 if key == 'epor': ## BEAD Porosity
-                    self.params.loc['EBED'] *= value
+                    trial.params.loc['EPOR'] *= value
                 if key == 'ds': #Surface Diffusion Coefficient
-                    self.params.loc['Ds'] *= value
+                    if 'Ds' in trial.params.index:
+                        trial.params.loc['Ds'] *= value
+                    trial.ions['Ds'] *= value
                 if key == 'dp': #Pore Diffusion Coefficient
-                    self.params.loc['Dp'] *= value
+                    if 'Dp' in trial.params.index:
+                        trial.params.loc['Dp'] *= value
+                    trial.ions['Dp'] *= value
                 if key == 'kL': #Film Transfer Coeffient
-                    self.params.loc['kL'] *= value
+                    if 'kL' in trial.params.index:
+                        trial.params.loc['kL'] *= value
+                    trial.ions['kL'] *= value
                 if key == 'flrt': # Flow rate
                     ## since velocity is calculated, it can be used directly
                     ## TODO: Check if flrt and or diam need to be recalculated. Don't think these are used in the actual function.
-                    self.params.loc['v'] *= value
+                    trial.params.loc['v'] *= value
                 if key == 'L': # Bed length
-                    self.params.loc['L'] *= value
+                    trial.params.loc['L'] *= value
                 if key == 'c0': # Influent Concentrations
-                    self.Cin_t *= value 
+                    trial.Cin_t *= value 
                 if key == 'Kxc': # Selectivity coefficients
-                    self.ions['Kxc'] *= value
-                    self.ions.loc['CHLORIDE', 'Kxc'] = 1.0 ## reset Chloride KxA to 1, as reference ion
+                    presat = trial.ions.index[0]
+                    trial.ions['Kxc'] *= value
+                    trial.ions.loc[presat, 'Kxc'] = 1.0 ## reset presaturant Kxc to 1, as reference ion
 
 
             ### run new simulation with updated parameters
-            t, u = self.solve(t_eval=tvals, const_Cin=False, OCFE=False)
-            intermediate_df = conv_iex_u(u, t, self.ions)
+            t, u = trial.solve(t_eval=tvals, const_Cin=False, OCFE=False)
+            intermediate_df = conv_iex_u(u, t, trial.ions)
 
             ## find values that increase or decrease uncertainty ranges
             upper_df[np.where(upper_df < intermediate_df.values)] = intermediate_df.values[np.where(upper_df < intermediate_df.values)]
@@ -469,11 +477,5 @@ class PSDMIX(HSDMIX):
         if len(test_uncertainty) > 0:
             output_df['upper'] = upper_df.copy()
             output_df['lower'] = lower_df.copy()
-
-
-
-
-        self = copy.deepcopy(obj_copy) ## reset class object to original state
-
 
         return output_df

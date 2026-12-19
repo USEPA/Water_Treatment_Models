@@ -113,16 +113,6 @@ class HSDMIX:
                                    index_col = [0],
                                    dtype=np.float64)
 
-        # Backward compatability for input files
-        if ('kL' in self.params.index) and ('kL' not in self.ions.columns):
-            self.ions['kL'] = self.params.loc['kL', 'value'] ### ignores units
- 
-        if ('Ds' in self.params.index) and ('Ds' not in self.ions.columns):
-            self.ions['Ds'] = self.params.loc['Ds', 'value'] ### ignores units
- 
-        if ('Dp' in self.params.index) and ('Dp' not in self.ions.columns):
-            self.ions['Dp'] = self.params.loc['Dp', 'value'] ### ignores units
-
         # Compatability for Shiny model input files
         if('KxA' in self.ions.columns):
             self.ions.rename(columns={'KxA': 'Kxc'}, inplace=True)
@@ -138,6 +128,16 @@ class HSDMIX:
         self.params = conv_params_data(self.params)
         
         self.params = self.params.drop('units', axis=1)['value'] #drops unused column
+
+        # Backward compatibility for input files (after unit conversion)
+        if ('kL' in self.params.index) and ('kL' not in self.ions.columns):
+            self.ions['kL'] = self.params['kL']
+
+        if ('Ds' in self.params.index) and ('Ds' not in self.ions.columns):
+            self.ions['Ds'] = self.params['Ds']
+
+        if ('Dp' in self.params.index) and ('Dp' not in self.ions.columns):
+            self.ions['Dp'] = self.params['Dp']
         
         self.valences = self.ions['valence'].values
 
@@ -177,7 +177,9 @@ class HSDMIX:
                                                     MW = bicarbMW,\
                                                     val = 1)
 
-                calcium_carb_alpha = (k1*h_plus)/(h_plus**2 + k1*h_plus + k1*k2)
+                alpha_1 = (k1 * h_plus) / (h_plus**2 + k1 * h_plus + k1 * k2)
+                alpha_2 = (k1 * k2) / (h_plus**2 + k1 * h_plus + k1 * k2)
+                calcium_carb_alpha = alpha_1 / (alpha_1 + 2 * alpha_2)
 
                 self.Cin_temp['BICARBONATE'] = calcium_carb_alpha*self.Cin_temp['ALKALINITY']*calcium_factor/bicarb_factor
 
@@ -567,33 +569,34 @@ class HSDMIX:
         if not np.allclose(u[SURF, :, :, :].sum(axis=0), Q, rtol=0.01):
             print('WARNING: Sum of resin concentrations is not Q!')
             
-        if np.any(u[:, :, :, -1] < 0):
+        if np.any(u < 0):
             print('WARNING: Negative concentrations detected!')      
         
         return (t, u)
 
     def model_uncertainty(self, resin_capacity=10, Ds='None', kL='None', flrt='None', c0='None', Kxc='None', L='None', ebed='None'):
-        obj_copy = copy.deepcopy(self)
+        base_model = copy.deepcopy(self)
 
-        duration = self.Cin_t.index[-1]
-        
         ## adjust tvals for evaluations based on the time multiplier. Reset things to hours.
-        if self.time_mult == 3600:
-            tvals = np.arange(0, duration+1, 12) ## currently set at every hour
-        else: ## assumes days
-            self.Cin_t.index *= 24
-            tvals = np.arange(0, duration*24 + 1, 12)
-            self.time_mult = 3600.
-            self.params.loc['time'] = 3600.
+        if base_model.time_mult != 3600.:
+            to_hours = base_model.time_mult / 3600.
+            base_model.Cin_t.index = base_model.Cin_t.index * to_hours
+            base_model.time_mult = 3600.
+            base_model.params.loc['time'] = 3600.
+
+        duration = base_model.Cin_t.index[-1]
+        tvals = np.arange(0, duration + 1e-9, 12) ## evaluated every 12 hours
+        tvals = tvals[tvals <= duration]
         
         ## set up output dataframe that stores results
-        m_idx = [(i, j) for i in ['base', 'upper', 'lower'] for j in self.ions.index ]
+        m_idx = [(i, j) for i in ['base', 'upper', 'lower'] for j in base_model.ions.index ]
         midx = pd.MultiIndex.from_tuples(m_idx)
         output_df = pd.DataFrame(columns=midx, index=np.round(tvals/24, 2))
         
         ## run base case
-        t, u = self.solve(t_eval=tvals, const_Cin=False)
-        converted_df = conv_iex_u(u, t, self.ions)
+        trial = copy.deepcopy(base_model)
+        t, u = trial.solve(t_eval=tvals, const_Cin=False)
+        converted_df = conv_iex_u(u, t, trial.ions)
 
         output_df['base'] = converted_df
         
@@ -611,36 +614,41 @@ class HSDMIX:
         ## TODO: add a simulation where all uncertainties are calculated together???
 
         for test in test_uncertainty:
-            self = copy.deepcopy(obj_copy)  ## reset column
+            trial = copy.deepcopy(base_model)  ## reset column
 
             for key, value in test.items(): ## should be a dictionary
                 if key == 'capacity': #Resin Capacity
-                    # print(self.params)
-                    self.params.loc['Qf'] *= value
-                    self.params.loc['Q'] *= value ## not sure if we need to update just Q or just Qf, or both... TODO: Check with Levi
+                    if 'Qf' in trial.params.index:
+                        trial.params.loc['Qf'] *= value
+                    trial.params.loc['Q'] *= value
                 
                 if key == 'ebed': #Bed Porosity
-                    self.params.loc['EBED'] *= value
+                    trial.params.loc['EBED'] *= value
                 if key == 'ds': #Surface Diffusion Coefficient
-                    self.params.loc['Ds'] *= value
+                    if 'Ds' in trial.params.index:
+                        trial.params.loc['Ds'] *= value
+                    trial.ions['Ds'] *= value
                 if key == 'kL': #Film Transfer Coeffient
-                    self.params.loc['kL'] *= value
+                    if 'kL' in trial.params.index:
+                        trial.params.loc['kL'] *= value
+                    trial.ions['kL'] *= value
                 if key == 'flrt': # Flow rate
                     ## since velocity is calculated, it can be used directly
                     ## TODO: Check if flrt and or diam need to be recalculated. Don't think these are used in the actual function.
-                    self.params.loc['v'] *= value
+                    trial.params.loc['v'] *= value
                 if key == 'L': # Bed length
-                    self.params.loc['L'] *= value
+                    trial.params.loc['L'] *= value
                 if key == 'c0': # Influent Concentrations
-                    self.Cin_t *= value 
+                    trial.Cin_t *= value 
                 if key == 'Kxc': # Selectivity coefficients
-                    self.ions['Kxc'] *= value
-                    self.ions.loc['CHLORIDE', 'Kxc'] = 1.0 ## reset Chloride KxA to 1, as reference ion
+                    presat = trial.ions.index[0]
+                    trial.ions['Kxc'] *= value
+                    trial.ions.loc[presat, 'Kxc'] = 1.0 ## reset presaturant Kxc to 1, as reference ion
 
 
             ### run new simulation with updated parameters
-            t, u = self.solve(t_eval=tvals, const_Cin=False)
-            intermediate_df = conv_iex_u(u, t, self.ions)
+            t, u = trial.solve(t_eval=tvals, const_Cin=False)
+            intermediate_df = conv_iex_u(u, t, trial.ions)
 
             ## find values that increase or decrease uncertainty ranges
             upper_df[np.where(upper_df < intermediate_df.values)] = intermediate_df.values[np.where(upper_df < intermediate_df.values)]
@@ -649,12 +657,6 @@ class HSDMIX:
         if len(test_uncertainty) > 0:
             output_df['upper'] = upper_df.copy()
             output_df['lower'] = lower_df.copy()
-
-
-
-
-        self = copy.deepcopy(obj_copy) ## reset class object to original state
-
 
         return output_df
 
