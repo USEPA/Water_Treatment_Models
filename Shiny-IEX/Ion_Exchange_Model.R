@@ -407,13 +407,14 @@ HSDMIX_solve <- function (params, ions, Cin, inputtime, nt_report){
     
     if (2 %in% valence){
       cc <- -CT_test[2:NZ]
-      bb <- 1 + (1/qs[1, 2:NZ]) * colSums(qs[mv_ions, 2:NZ]/KxA[mv_ions])
-      aa <- (1/qs[1,2:NZ]**2) * qs[dv_ions,2:NZ] / KxA[dv_ions]
+      mv_sum <- if (any(mv_ions)) colSums(qs[mv_ions, 2:NZ, drop = FALSE] / KxA[mv_ions]) else 0
+      bb <- 1 + (1 / qs[1, 2:NZ]) * mv_sum
+      aa <- (1 / qs[1, 2:NZ]**2) * colSums(qs[dv_ions, 2:NZ, drop = FALSE] / KxA[dv_ions])
       denom <- -bb - sqrt(bb**2 - 4 * aa * cc)
 
       C_star[1, 2:NZ] <- 2*(cc/denom)
               
-      temp_sub_a <- qs[2:NION, 2:NZ]/KxA[2:NION]
+      temp_sub_a <- qs[2:NION, 2:NZ, drop = FALSE]/KxA[2:NION]
       temp_sub_b <- t(ones_nz_nion*(C_star[1, 2:NZ]/qs[1, 2:NZ]))**(ones_nion_nz*valence[2:NION])
       
       C_star[2:NION, 2:NZ] <- (temp_sub_a)*(temp_sub_b)
@@ -436,7 +437,7 @@ HSDMIX_solve <- function (params, ions, Cin, inputtime, nt_report){
     
     J[2:NION, 2:NZ] <- -kL[2:NION] * (C[2:NION, 2:NZ] - C_star[2:NION, 2:NZ])
     # surface flux calculation
-    J[1, 2:NZ] <- - colSums(J[2:NION, 2:NZ]) # Implicitly calculate reference ion
+    J[1, 2:NZ] <- - colSums(J[2:NION, 2:NZ, drop = FALSE]) # Implicitly calculate reference ion
     
     Jas <- 3 / rb * J
     
@@ -451,10 +452,12 @@ HSDMIX_solve <- function (params, ions, Cin, inputtime, nt_report){
     }
     
     
-    dq_dt[ , 2:NION, ] <- Ds[2:NION] * tc / rb**2 * BR_q[ , 2:NION, ]
+    for (ii in 2:NION) {
+      dq_dt[ , ii, ] <- Ds[ii] * tc / rb**2 * BR_q[ , ii, ]
+    }
     
     temp <- aperm(dq_dt, c(2,1,3)) ## reorder so the colSums function gives the right result
-    dq_dt[1:(NR-1), 1, 2:NZ] <- -colSums(temp[2:NION, 1:(NR-1), 2:NZ])
+    dq_dt[1:(NR-1), 1, 2:NZ] <- -colSums(temp[2:NION, 1:(NR-1), 2:NZ, drop = FALSE])
     for (ii in 1:NION){
         surf_term[ii, 2:NZ] <- WR[1:(NR-1)]%*%dq_dt[1:(NR-1), ii, 2:NZ]
     }
@@ -606,15 +609,17 @@ PSDMIX_solve <- function (params, ions, Cin, inputtime, nt_report){
                 
                 
                 ## Vectorized, JBB
+                q_s <- matrix(q[jj, , 2:NZ], nrow = NION, ncol = NZ - 1)
                 cc <- -CT_test[2:NZ]
-                bb <- 1 + (1/q[jj, 1, 2:NZ])*colSums(q[jj, mv_ions, 2:NZ]/KxA[mv_ions])
-                aa <- (1/q[jj, 1, 2:NZ]**2)*q[jj, dv_ions, 2:NZ]/KxA[dv_ions]
+                mv_sum <- if (any(mv_ions)) colSums(q_s[mv_ions, , drop = FALSE] / KxA[mv_ions]) else 0
+                bb <- 1 + (1 / q_s[1, ]) * mv_sum
+                aa <- (1 / q_s[1, ]**2) * colSums(q_s[dv_ions, , drop = FALSE] / KxA[dv_ions])
                 denom <- -bb - sqrt(bb**2 - 4*aa*cc)
                 
                 Cpore[jj, 1, 2:NZ] <- 2*(cc/denom)
                 
-                temp_sub_a <- q[jj, 2:NION, 2:NZ]/KxA[2:NION]
-                temp_sub_b <- t(ones_nz_nion*(Cpore[jj, 1, 2:NZ]/q[jj, 1, 2:NZ]))**(ones_nion_nz*valence[2:NION])
+                temp_sub_a <- q_s[2:NION, , drop = FALSE]/KxA[2:NION]
+                temp_sub_b <- t(ones_nz_nion*(Cpore[jj, 1, 2:NZ]/q_s[1, ]))**(ones_nion_nz*valence[2:NION])
                 Cpore[jj, 2:NION, 2:NZ] <- (temp_sub_a)*(temp_sub_b)
                 
                 
@@ -645,7 +650,7 @@ PSDMIX_solve <- function (params, ions, Cin, inputtime, nt_report){
         J[2:NION, 2:NZ] <- -kL[2:NION] * (C[2:NION, 2:NZ] - C_star[2:NION, 2:NZ])
         
         # surface flux calculation
-        J[1, 2:NZ] <- -colSums(J[2:NION, 2:NZ]) # Implicitly calculate reference ion
+        J[1, 2:NZ] <- -colSums(J[2:NION, 2:NZ, drop = FALSE]) # Implicitly calculate reference ion
         
         Jas <- 3 / rb * J
         
@@ -663,10 +668,12 @@ PSDMIX_solve <- function (params, ions, Cin, inputtime, nt_report){
         }
         
         
-        dY_dt[ , 2:NION, ] <- tc * (EPOR * (Dp[2:NION] - Ds[2:NION]) * BR_Cpore[ , 2:NION, ] + Ds[2:NION] * BR_Y[ , 2:NION, ]) / rb**2
+        for (ii in 2:NION) {
+            dY_dt[ , ii, ] <- tc * (EPOR * (Dp[ii] - Ds[ii]) * BR_Cpore[ , ii, ] + Ds[ii] * BR_Y[ , ii, ]) / rb**2
+        }
         
         temp <- aperm(dY_dt, c(2,1,3)) ## reorder so the colSums function gives the right result
-        dY_dt[1:(NR-1), 1, 2:NZ] <- -colSums(temp[2:NION, 1:(NR-1), 2:NZ])
+        dY_dt[1:(NR-1), 1, 2:NZ] <- -colSums(temp[2:NION, 1:(NR-1), 2:NZ, drop = FALSE])
         
         for (ii in 1:NION){
             surf_term[ii, 2:NZ] <- WR[1:(NR-1)]%*%dY_dt[1:(NR-1), ii, 2:NZ]
@@ -987,7 +994,7 @@ model_prep <- function (input, iondata, concdata, nt_report) {
       input$rbv*length_conv[input$rbunits], NA, NA,
       input$nrv,
       input$nzv, 1),
-      units=c("meq/L", NA, "cm", "cm/s", "cm", NA, NA, NA, NA, NA, input$timeunits2)
+      units=c("meq/L", NA, NA, "cm", "cm/s", "cm", NA, NA, NA, NA, input$timeunits2)
     )
   }
   
@@ -1080,20 +1087,24 @@ HSDMIX_in_hours_meq_ng<-function(HSDMIXoutput, ions, time){
   allchems_meq<-HSDMIXoutput
   iondata<-ions
   timedata<-time
-  
-  PFOA_mass_meq<-subset(iondata, name == "PFOA")$mw/subset(iondata, name == "PFOA")$valence
 
-  correctedchemsframe<-data.frame(allchems_meq)
-  correctedchemsframe$PFOA <- correctedchemsframe$PFOA * PFOA_mass_meq / mass_conv["ng"] # meq to ng
-  allchem<-cbind(time, correctedchemsframe)
+  correctedchemsframe<-data.frame(allchems_meq, check.names = FALSE)
+  for (item in seq_len(nrow(iondata))) {
+    compound <- iondata[item, "name"]
+    units <- iondata[item, "conc_units"]
+    if (!(units %in% c("meq", "meq/L"))) {
+      mass_meq <- iondata[item, "mw"] / iondata[item, "valence"]
+      correctedchemsframe[[compound]] <- correctedchemsframe[[compound]] * mass_meq / mass_conv[[units]]
+    }
+  }
   allchemgathered<-tidyr::gather(correctedchemsframe)
   nameandconcs<-data.frame(name=allchemgathered[,1],
                            conc=allchemgathered[,2])
-  
+
   allchemicalsmgl<-cbind(timedata, nameandconcs)
-  
+
   return(allchemicalsmgl)
-  
+
 }
 
 
@@ -2063,8 +2074,13 @@ server <- function(input, output, session) {
       # Simple Gnielinski
       rho_L <- density()
       mu2 <- viscosity()
-      dP <- 2* input$rbv # bead diameter (cm)
-      u <- input$Vv / input$EBEDv  # interstitial linear flow velocity (cm/s)
+      if (input$veloselect == 'Linear') {
+        Vv <- input$Vv * velocity_conv[input$VelocityUnits]
+      } else {
+        Vv <- input$Fv * volumetric_conv[input$FlowrateUnits] / (pi/4 * ((input$Dv * length_conv[input$DiameterUnits])**2))
+      }
+      dP <- 2 * input$rbv * length_conv[input$rbunits] # bead diameter (cm)
+      u <- Vv / input$EBEDv  # interstitial linear flow velocity (cm/s)
       Re <-  u * dP * (rho_L / mu2)  # Reynolds number
       Sc <- mu2 / rho_L / diffusion_coeff # Schmidt number
       Sh <- (2 + 0.644 * Re**(1/2) * Sc**(1/3)) * (1 + 1.5 * (1- input$EBEDv)) # Sherwood number
@@ -2316,17 +2332,31 @@ server <- function(input, output, session) {
   addIon_loc<-reactive({ counterIon_loc() + 1 })
   
   
-  counteriondata<-reactive({allchemicals_hours_mgl()[0:counterIon_loc(),]})
+  counteriondata<-reactive({
+    df <- allchemicals_hours_mgl()
+    if (is.null(df)) return(NULL)
+    df[df$name %in% ion_list, ]
+  })
   iondata<-reactive({
     tryCatch({
-      allchemicals_hours_mgl()[addIon_loc():nrow(allchemicals_hours_mgl()),]
+      df <- allchemicals_hours_mgl()
+      if (is.null(df)) return(NULL)
+      df[!(df$name %in% ion_list), ]
     },
     error=function(err){
     })
   })
   
-  counteriondatacc0<-reactive({computedcc0()[0:counterIon_loc(),]})
-  iondatacc0<-reactive({computedcc0()[addIon_loc():nrow(allchemicals_hours_mgl()),]})
+  counteriondatacc0<-reactive({
+    df <- computedcc0()
+    if (is.null(df)) return(NULL)
+    df[df$name %in% ion_list, ]
+  })
+  iondatacc0<-reactive({
+    df <- computedcc0()
+    if (is.null(df)) return(NULL)
+    df[!(df$name %in% ion_list), ]
+  })
   
   outputcounterions$name<-reactive({counteriondata()$name})
   outputions$name<-reactive({iondata()$name})
@@ -2537,8 +2567,9 @@ server <- function(input, output, session) {
       chemicalsforsaving <- chemicalsforsaving[,cols]
     } else if (input$saveunits == "Output Concentration Units") { 
       # This is necessary to revert tbe automatic alphabetical sorting done by spread()
-      cols <- c(colnames(allchemicals_hours_mgl())[!(colnames(allchemicals_hours_meq_ng()) %in% c("name", "conc"))], unique(allchemicals_hours_meq_ng()$name))
-      chemicalsforsaving <- tidyr::spread(allchemicals_hours_mgl(), name, conc)
+      mgl_df <- allchemicals_hours_mgl()
+      cols <- c(colnames(mgl_df)[!(colnames(mgl_df) %in% c("name", "conc"))], unique(mgl_df$name))
+      chemicalsforsaving <- tidyr::spread(mgl_df, name, conc)
       chemicalsforsaving <- chemicalsforsaving[,cols]
     }
     justnames<-colnames(chemicalsforsaving)
