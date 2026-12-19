@@ -27,7 +27,7 @@ from scipy.interpolate import interp1d
 # import matplotlib.pyplot as plt
 # plt.close('all') # can be commented out, this just closes any previously generated graphics
 
-import PSDM.PSDM as PSDM
+from . import PSDM
 from .PSDM_functions import lpg, min_per_day #, gm_per_lb
 from ixpy import hsdmix
 
@@ -89,13 +89,15 @@ def conv_iex_u(u, t, ions):
     num_compounds = len(ions['name'])
     for i in range(num_compounds):
             ## only convert non-counterion concentrations.. may need to fix
+        val = ions['valence'][i] if 'valence' in ions.columns else 1.0
+        unit = str(ions['units'][i]).strip().lower()
         factor = 1 ## assumes meq
-        if ions['units'][i] == 'ug':
-            factor = ions['mw'][i] * 1e3 ## meq -> ug/L
-        elif ions['units'][i] == 'ng':
-            factor = ions['mw'][i] * 1e6 ## meq -> ng/L
-        elif ions['units'][i] == 'mg':
-            factor = ions['mw'][i] * 1 ## meq -> mg/L
+        if unit in ('ug', 'ug/l', 'ppb'):
+            factor = ions['mw'][i] * 1e3 / val ## meq -> ug/L
+        elif unit in ('ng', 'ng/l', 'ppt'):
+            factor = ions['mw'][i] * 1e6 / val ## meq -> ng/L
+        elif unit in ('mg', 'mg/l', 'ppm'):
+            factor = ions['mw'][i] / val ## meq -> mg/L
         ### what about mgC, mgN units??? 
         ## TODO: >>
         
@@ -194,6 +196,9 @@ class LLobj():
         self.column_info = kw.get('column_info', pd.DataFrame(data=[0.0513, 1.6494268e6, 0.641,    5,  0.803, 0.55, 226.1, 9.0718474e6, 304.8, 1, 'influent', 'F400', 'ng', 'days', 1, 1440, 1e-3, 'ml' ],
                                                               index=['rad', 'flrt', 'epor', 'psdfr', 'rhop', 'rhof', 'L', 'wt', 'diam', 'tortu', 'influentID','effluentID','units','time', 'mass_mul','t_mult','flow_mult','flow_type'],
                                                               columns=['F400']))
+
+        if isinstance(self.column_info, pd.DataFrame):
+            self.column_info = self.column_info.iloc[:, 0]
 
         self.influentID = self.column_info.loc['influentID']
         
@@ -305,7 +310,6 @@ class LLobj():
                 
                 self.ix_raw_data = self.ix_data['Cin'].copy()    
                 print('IX: Found influent concentrations')
-                self.error = False ### need better handling of errors ## TODO:  error, GAC/IX split?
             except:
                 self.error = True
                 print(f'Error reading in Cin from {self.ix_file}')
@@ -380,7 +384,7 @@ class LLobj():
                 
             elif LL_type.lower() == 'ix-gac' or LL_type.lower() == 'iex-gac':
                 data_store = self.run_LL_ix_gac(swap_days, compounds=compounds, **kw)
-            elif LL_type.lower() == 'gac-ix' or LL_type.lower() == 'iex-gac':
+            elif LL_type.lower() == 'gac-ix' or LL_type.lower() == 'gac-iex':
                 data_store = self.run_LL_gac_ix(swap_days, compounds=compounds, **kw)
             else:
                 print('You have specified a configuration that cannot be run:\nPlease use- gac, ix, gac-ix, or ix-gac')
@@ -639,23 +643,23 @@ class LLobj():
         ### adjust for sharing flowrate through both systems
         flow_index = self.ix_data['params'][self.ix_data['params']['name'] == 'flrt'].index[0]
         if type(shared_flow) != str:
-            if type(shared_flow) != list:
+            if isinstance(shared_flow, (list, tuple)):
                 #### assume [flow, units]
                 if len(shared_flow) == 2:
                     flow, units = shared_flow
-                    self.ix_data['params'].loc[flow_index]['value'] = flow
-                    self.ix_data['params'].loc[flow_index]['units'] = units
+                    self.ix_data['params'].loc[flow_index, 'value'] = flow
+                    self.ix_data['params'].loc[flow_index, 'units'] = units
                 else:
                     print('IF shared_flow is supplied as list, please supply as [value, units]')
-            elif type(shared_flow) != float:
+            elif isinstance(shared_flow, (int, float)):
                 #### assume flow in ml/min ?? is this the best units
                 
-                    self.ix_data['params'].loc[flow_index]['value'] = shared_flow
-                    self.ix_data['params'].loc[flow_index]['units'] = "ml/min"
+                self.ix_data['params'].loc[flow_index, 'value'] = shared_flow
+                self.ix_data['params'].loc[flow_index, 'units'] = "ml/min"
                 
         elif shared_flow == 'use gac':  ## reset IX flow rate to match GAC system
-            self.ix_data['params'].loc[flow_index]['value'] = self.column_info.loc['flrt']
-            self.ix_data['params'].loc[flow_index]['units'] = 'ml/min'
+            self.ix_data['params'].loc[flow_index, 'value'] = self.column_info.loc['flrt']
+            self.ix_data['params'].loc[flow_index, 'units'] = 'ml/min'
         elif shared_flow == 'use ix': ## reset GAC flow rate to match IX
             flow_index = self.ix_data['params'][self.ix_data['params']['name'] == 'flrt'].index[0]
             
@@ -722,7 +726,7 @@ class LLobj():
             data_store['mid results'][comp] = np.interp(data_store['mid results'].index, results.index, results.values.T[0])#results.values * 1
             data_store['mid'][comp] = results.values[-1][0]
         
-        ix_data = pd.DataFrame(0, index=tvals2,
+        ix_data = pd.DataFrame(0.0, index=tvals2,
                                columns=['Time']+self.counterion_names+use_compounds)
         
         ## read in lead vessel effluent concentrations as influent to lag vessel
@@ -779,23 +783,23 @@ class LLobj():
         ### adjust for sharing flowrate through both systems
         flow_index = self.ix_data['params'][self.ix_data['params']['name'] == 'flrt'].index[0]
         if type(shared_flow) != str:
-            if type(shared_flow) != list:
+            if isinstance(shared_flow, (list, tuple)):
                 #### assume [flow, units]
                 if len(shared_flow) == 2:
                     flow, units = shared_flow
-                    self.ix_data['params'].loc[flow_index]['value'] = flow
-                    self.ix_data['params'].loc[flow_index]['units'] = units
+                    self.ix_data['params'].loc[flow_index, 'value'] = flow
+                    self.ix_data['params'].loc[flow_index, 'units'] = units
                 else:
                     print('IF shared_flow is supplied as list, please supply as [value, units]')
-            elif type(shared_flow) != float:
+            elif isinstance(shared_flow, (int, float)):
                 #### assume flow in ml/min ?? is this the best units
                 
-                    self.ix_data['params'].loc[flow_index]['value'] = shared_flow
-                    self.ix_data['params'].loc[flow_index]['units'] = "ml/min"
+                self.ix_data['params'].loc[flow_index, 'value'] = shared_flow
+                self.ix_data['params'].loc[flow_index, 'units'] = "ml/min"
                 
         elif shared_flow == 'use gac':  ## reset IX flow rate to match GAC system
-            self.ix_data['params'].loc[flow_index]['value'] = self.column_info.loc['flrt']
-            self.ix_data['params'].loc[flow_index]['units'] = 'ml/min'
+            self.ix_data['params'].loc[flow_index, 'value'] = self.column_info.loc['flrt']
+            self.ix_data['params'].loc[flow_index, 'units'] = 'ml/min'
         elif shared_flow == 'use ix': ## reset GAC flow rate to match IX
             flow_index = self.ix_data['params'][self.ix_data['params']['name'] == 'flrt'].index[0]
             
@@ -823,7 +827,7 @@ class LLobj():
                                     columns=midx) ## can reuse the column headers
         
         ### set up influent concentrations
-        ix_data = pd.DataFrame(0, index=tvals,
+        ix_data = pd.DataFrame(0.0, index=tvals,
                                columns=['Time']+self.counterion_names+use_compounds)
         
         ## read in lead vessel effluent concentrations as influent to lag vessel
@@ -845,7 +849,7 @@ class LLobj():
         self.ix_data['Cin'] = ix_data * 1
         
         data_store = {'mid': {},
-                      'mid results': ix_data.copy,
+                      'mid results': ix_data.copy(),
                       'effluent': {},
                       'effluent results':  raw_data_new[self.effluentID][:swap_days-0.25] * 0. }
 

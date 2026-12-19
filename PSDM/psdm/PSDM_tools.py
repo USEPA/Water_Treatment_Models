@@ -44,7 +44,7 @@ from scipy.optimize import curve_fit
 from scipy.interpolate import interp1d
 import multiprocessing as mp
 
-import PSDM
+from . import PSDM
 from .PSDM_functions import find_minimum_df
 import time as ti
 
@@ -99,6 +99,7 @@ def specific_throughput(column_specs, filter_pfas, k_data, c0, ct,
 
     '''
     
+    column_specs = column_specs.copy()
     orig_ebct = column_specs['L'] * np.pi * (column_specs['diam']**2)/\
                 (4. * column_specs['flrt'])
     orig_flrt = column_specs['flrt'] * 1
@@ -121,20 +122,21 @@ def specific_throughput(column_specs, filter_pfas, k_data, c0, ct,
         print(comp)
         ebct_store = []
         for ebct in ebct_range:
-            ratio = orig_ebct / ebct
             #rescale flow rate of system to desired EBCT value
             if ebct <= orig_ebct:
+                ratio = orig_ebct / ebct
                 column_specs['flrt'] = ratio * orig_flrt
                 column_specs['diam'] = orig_diam * 1.
                 column_specs['L'] = orig_L * 1.
                 column_specs['wt'] = orig_wt
             else:
                 #Resize bed, not adjust flowrate, should allows shorter durations
+                ratio = ebct / orig_ebct
                 column_specs['flrt'] = orig_flrt * 1.
                 r_ratio = ratio**(1/3.)
                 column_specs['diam'] = orig_diam * r_ratio
                 column_specs['L'] = orig_L * r_ratio
-                column_specs['wt'] = orig_wt * ratio # not modified ratio
+                column_specs['wt'] = orig_wt * ratio
                 
             
             #need to rework this to support this step...
@@ -253,7 +255,7 @@ def predict_full_scale(PSDM_obj, filter_pfas, target_conc, \
     
     writer = pd.ExcelWriter(PSDM_obj.project_name+'_'+PSDM_obj.carbon+'.xlsx')
     data_df.to_excel(writer, 'model_fit')
-    writer.save()
+    writer.close()
 
     small_rotation = total_beds%beds_per_cycle
     
@@ -418,7 +420,7 @@ def isotherm_fit(data, isotherm='freundlich', plot=True, save_plot=False, filena
         y_model = freundlich(xdata, popt[0], popt[1])
         
         # plot_title = (popt[0], intervals[0], popt[1], intervals[0])
-        title = f'Freundlich\nK: {popt[0]:.3e}$\pm${intervals[0]:.3e} - 1/n: {popt[1]:.3e}$\pm${intervals[0]:.3e}'
+        title = f'Freundlich\nK: {popt[0]:.3e}$\\pm${intervals[0]:.3e} - 1/n: {popt[1]:.3e}$\\pm${intervals[1]:.3e}'
         
     elif isotherm.lower() == 'langmuir':
         print('Langmuir: qm * KL * Ce/(1 + KL*Ce)')
@@ -435,7 +437,7 @@ def isotherm_fit(data, isotherm='freundlich', plot=True, save_plot=False, filena
         y_model = langmuir(xdata, popt[0], popt[1])
         
         # plot_title = (popt[0], intervals[0], popt[1], intervals[0])
-        title = f'Langmuir\nK$_L$: {popt[0]:.3e}$\pm${intervals[0]:.3e} - q$_m$: {popt[1]:.3e}$\pm${intervals[0]:.3e}'
+        title = f'Langmuir\nK$_L$: {popt[0]:.3e}$\\pm${intervals[0]:.3e} - q$_m$: {popt[1]:.3e}$\\pm${intervals[1]:.3e}'
     
     elif isotherm.lower() == 'redlichpeterson':
         popt, pcov = curve_fit(RedlichPeterson, xdata, ydata, 
@@ -451,7 +453,7 @@ def isotherm_fit(data, isotherm='freundlich', plot=True, save_plot=False, filena
         y_model = RedlichPeterson(xdata, popt[0], popt[1], popt[2])
         
         # plot_title = (popt[0], intervals[0], popt[1], intervals[0], popt[2], intervals[2])
-        title = f'Redlich Peterson\nA: {popt[0]:.2e}$\pm${intervals[0]:.2e} - B: {popt[1]:.2e}$\pm${intervals[0]:.2e} - M: {popt[2]:.2e}$\pm${intervals[2]:.2e}'
+        title = f'Redlich Peterson\nA: {popt[0]:.2e}$\\pm${intervals[0]:.2e} - B: {popt[1]:.2e}$\\pm${intervals[1]:.2e} - M: {popt[2]:.2e}$\\pm${intervals[2]:.2e}'
 
     else:
         print('Warning: Isotherm Selection does not match available choices')
@@ -580,7 +582,7 @@ def predict_full_scale_ds(PSDM_obj, filter_pfas, target_conc, \
     
     writer = pd.ExcelWriter(PSDM_obj.project_name+'_'+PSDM_obj.carbon+'.xlsx') 
     data_df.to_excel(writer, 'model_fit')
-    writer.save()
+    writer.close()
 
     small_rotation = total_beds%beds_per_cycle
     
@@ -657,8 +659,8 @@ def analyze_all(PSDM_obj):
     PSDM_obj.real_results = real_results * 1
     for i in real_results:
         comp, k, xn, ssqs, md = i
-        PSDM_obj.k_data[comp]['K'] = k
-        PSDM_obj.k_data[comp]['1/n'] = xn
+        PSDM_obj.k_data.loc['K', comp] = k
+        PSDM_obj.k_data.loc['1/n', comp] = xn
         
         #makes the maximum of the plot the 25% percentile value, to better
         #highlight minimum wells
@@ -715,8 +717,8 @@ def analyze_all_ds(PSDM_obj):
     real_results = results.get()
     for i in real_results:
         comp, ds, ssqs, md, base = i
-        PSDM_obj.k_data[comp]['ds'] = ds * 1.
-        PSDM_obj.k_data[comp]['base_ds'] = base * 1.
+        PSDM_obj.k_data.loc['ds', comp] = ds * 1.
+        PSDM_obj.k_data.loc['base_ds', comp] = base * 1.
         
         #makes the maximum of the plot the 25% percentile value, to better
         #highlight minimum wells
@@ -801,43 +803,48 @@ def calculate_replacement_interval(data, uncertainty_data='None'):
 
         ## borrowing this loop for initial check of mcl exceedance
         if comp in mcls.keys():
-            if np.max(data[comp].values) < mcls[comp]:
-                replacement_interval.loc[comp]['note'] = f'{comp} does not exceed {mcls[comp]} in {new_idx[-1]} days.'
+            if np.max(data[comp].values) <= mcls[comp]:
+                replacement_interval.loc[comp, 'note'] = f'{comp} does not exceed {mcls[comp]} in {new_idx[-1]} days.'
 
+    for comp in ['PFOA', 'PFOS', 'PFHxS', 'PFNA', 'GenX']:
+        if comp not in data.columns:
+            replacement_interval.loc[comp, 'note'] = f'{comp} not present in dataset'
 
     ## build hazard index data
     data_new['HI'] = np.zeros(len(new_idx))
+    hi_present = False
     for comp in ['PFHxS', 'PFNA', 'GenX', 'PFBS']:
         if comp in data.columns:
+            hi_present = True
             if comp != 'PFBS':
                 ## add contribution if the compound is available in data
                 data_new['HI'] += data_new[comp]/mcls[comp] ## HI contributions are concentrations divided by MCL values
             else: # compound is PFBS
-                data_new[comp] += data_new[comp]/2000.0 ## HI contribution is concentration divided by 2000 ppt.
-        else:
-            replacement_interval.loc[comp]['note'] = f'{comp} not present in dataset'
-    
-    if np.max(data_new['HI'].values) < 1:
-        replacement_interval.loc['HI']['note'] = f'Hazard Index does not exceed 1 in {new_idx[-1]} days.'
+                data_new['HI'] += data_new[comp]/2000.0 ## HI contribution is concentration divided by 2000 ppt.
+
+    if not hi_present:
+        replacement_interval.loc['HI', 'note'] = 'No HI compounds present in dataset'
+    elif np.max(data_new['HI'].values) <= 1.0:
+        replacement_interval.loc['HI', 'note'] = f'Hazard Index does not exceed 1 in {new_idx[-1]} days.'
 
     for comp in replacement_interval.index:
-        if type(replacement_interval.loc[comp]['note']) != str: ## if it is a string, that means there is a note
+        if not isinstance(replacement_interval.loc[comp, 'note'], str): ## if it is a string, that means there is a note
             for day in new_idx: 
                 ## iterate to find breakthroughs
            
-                if np.isnan(replacement_interval.loc[comp]['predicted']):
-                    if data_new[comp][day] > mcls[comp]:
+                if pd.isna(replacement_interval.loc[comp, 'predicted']):
+                    if data_new.loc[day, comp] > mcls[comp]:
                         
-                        replacement_interval.loc[comp]['predicted'] = day - 1 ## provides last day that would have been below the MCL
+                        replacement_interval.loc[comp, 'predicted'] = max(0, day - 1) ## provides last day that would have been below the MCL
 
     if type(uncertainty_data) == str: ## assumes string is 'None'
         for comp in replacement_interval.index:
-            if type(replacement_interval.loc[comp]['note']) != str:
-                string_result = f'{comp}: {replacement_interval.loc[comp]["predicted"]:,.0f} days'
+            if not isinstance(replacement_interval.loc[comp, 'note'], str):
+                string_result = f'{comp}: {replacement_interval.loc[comp, "predicted"]:,.0f} days'
 
                 replacement_interval.loc[comp, 'note'] = string_result
      
-    elif type(uncertainty_data) == pd.DataFrame:
+    elif isinstance(uncertainty_data, pd.DataFrame):
         for uncertainty_type in ['lower', 'upper']:
 
             inter_results = calculate_replacement_interval(pd.DataFrame(uncertainty_data[uncertainty_type]))
@@ -849,8 +856,8 @@ def calculate_replacement_interval(data, uncertainty_data='None'):
            
         
         for comp in replacement_interval.index:
-            if type(replacement_interval.loc[comp]['note']) != str:
-                string_result = f'{comp}: {replacement_interval.loc[comp]["predicted"]:,.0f} ({replacement_interval.loc[comp]["lower"]:,.0f}-{replacement_interval.loc[comp]["upper"]:,.0f}) days'
+            if not isinstance(replacement_interval.loc[comp, 'note'], str):
+                string_result = f'{comp}: {replacement_interval.loc[comp, "predicted"]:,.0f} ({replacement_interval.loc[comp, "lower"]:,.0f}-{replacement_interval.loc[comp, "upper"]:,.0f}) days'
 
                 replacement_interval.loc[comp, 'note'] = string_result
     

@@ -160,18 +160,24 @@ def process_input_file(filename, data_sheet='data',\
     column_data.loc['influentID'] = c_data['value']['influentID']
     column_data.loc['effluentID'] = c_data['value']['effluentID']
     #add more units handling # some redundancy from __init__ in psdm
-    units = (c_data['value']['units']).lower() #may need to add error handling for if it is under units
-    if units == 'ug' or units == 'ng':
+    units = str(c_data['value']['units']).strip().lower() #may need to add error handling for if it is under units
+    if units == 'ug' or units == 'ng' or units == 'mg':
         column_data.loc['units'] = units
     elif units == 'ppb' or units == 'ug/l':
         column_data.loc['units'] = 'ug'
     elif units == 'ppt' or units == 'ng/l':
         column_data.loc['units'] = 'ng'
+    elif units == 'ppm' or units == 'mg/l':
+        column_data.loc['units'] = 'mg'
+    else:
+        raise ValueError(f"Unsupported concentration units: {c_data['value']['units']!r}")
     
     if column_data[carbons[0]]['units'] == 'ug':
         column_data.loc['mass_mul'] = 1.
     elif column_data[carbons[0]]['units'] == 'ng':
-        column_data.loc['mass_mul'] = 1e-3    
+        column_data.loc['mass_mul'] = 1e-3
+    elif column_data[carbons[0]]['units'] == 'mg':
+        column_data.loc['mass_mul'] = 1e3
             
     #process data_df into rawdata_df
     compounds = list(set(data_df['compound'].values))
@@ -185,18 +191,18 @@ def process_input_file(filename, data_sheet='data',\
     
     #moves some of the content from __init__ of PSDM
     if 'time' in c_data.index:
-        if c_data['value']['time'] == 'days' or \
-           c_data['value']['time'] == 'day':
+        time_unit = str(c_data['value']['time']).strip().lower()
+        if time_unit in ('days', 'day', 'd'):
             column_data.loc['time'] = 'days'
             column_data.loc['t_mult'] = min_per_day
-        elif c_data['value']['time'] == 'hour' or \
-             c_data['value']['time'] == 'hr' or \
-             c_data['value']['time'] == 'hrs':
+        elif time_unit in ('hours', 'hour', 'hr', 'hrs', 'h'):
             column_data.loc['time'] = 'hour'
             column_data.loc['t_mult'] = 60. #min_per_hour
-        elif c_data['value']['time'] == 'min':
+        elif time_unit in ('min', 'mins', 'minute', 'minutes', 'm'):
             column_data.loc['time'] = 'min'
             column_data.loc['t_mult'] = 1. # minutes
+        else:
+            raise ValueError(f"Unsupported time units: {c_data['value']['time']!r}")
     else: # assume days
         column_data.loc['time'] = 'days'
         column_data.loc['t_mult'] = min_per_day
@@ -256,7 +262,9 @@ def process_input_file(filename, data_sheet='data',\
     
     #resort index to makes sure things are in order
     rawdata_df = rawdata_df.sort_index()
-    rawdata_df[influent][rawdata_df[influent]==0.] = 0.001 #makes this value very small, but non-zero
+    for col in rawdata_df.columns:
+        if col[0] == influent:
+            rawdata_df.loc[rawdata_df[col] == 0., col] = 0.001 #makes this value very small, but non-zero
     rawdata_df = rawdata_df[[influent,effluent]]
     
     top_lvl = rawdata_df.columns.levels[0]
@@ -765,7 +773,7 @@ def kf_calc(multi_p, re, sc, ebed, corr='Gnielinski'):
         return multi_p*1.09/ebed * (re*sc)**(1./3.) 
     elif corr == 'Ohashi et al':
         #Ohashi et al 1981
-        return multi_p*ohashi(re, sc), 
+        return multi_p*ohashi(re, sc)
     elif corr == 'Williamson et al':
         #Williamson et al 1963
         return multi_p*2.4*ebed*(re**0.3)*(sc**0.42) 
@@ -933,10 +941,10 @@ def find_minimum_df(df):
         orig_min_val = df.min().min()
         orig_minX, orig_minY = np.where(df.values == orig_min_val)
         orig_min = pd.DataFrame(orig_min_val, \
-                                columns = [df.columns[int(orig_minY)]],\
-                                index = [df.index[int(orig_minX)]])
+                                columns = [df.columns[int(orig_minY[0])]],\
+                                index = [df.index[int(orig_minX[0])]])
         
-        for i in range(10):#while not done:
+        for i in range(min(10, np_data.size)):#while not done:
             stepsX = 3
             stepsY = 3
             
@@ -971,7 +979,7 @@ def find_minimum_df(df):
             tol_level = stepsX * stepsY #might consider -1
             subset = np_data[minX:maxX,minY:maxY]
             
-            test_mean = np.mean(subset - cur_min)/cur_min
+            test_mean = np.mean(subset - cur_min)/cur_min if cur_min != 0 else np.mean(subset - cur_min)
             
             val_list.append([test_mean, cur_min, \
                              xloc[0], yloc[0], \
@@ -991,19 +999,23 @@ def find_minimum_df(df):
             df_out = pd.DataFrame(bestMin, columns=col, index=idx)
         else:
             df_out = orig_min.copy()
+
+        if df.values.shape != (1,1):
+            if len(df_out.columns) != 1 or len(df_out.index) != 1:
+                df_out = orig_min.copy()
         
     else:
-        df_out = pd.DataFrame(0, columns=[1],index=1)
-        print('Error: find_minumum_df must be provided a dataframe')
-    
-    if df.values.shape != (1,1):
-        if len(df_out.columns) != 1 or len(df_out.index) != 1:
-            df_out = orig_min.copy()
+        df_out = pd.DataFrame(0, columns=[1], index=[1])
+        print('Error: find_minimum_df must be provided a dataframe')
         
     return df_out
 
 def generate_grid(grid_num_xn, grid_num_k,\
-                  loop_num=0, xn_range=[1], k_range=[1]):
+                  loop_num=0, xn_range=None, k_range=None):
+    if xn_range is None:
+        xn_range = [1]
+    if k_range is None:
+        k_range = [1]
     
     #generates optimizer grid for staged approach
     #called by run_all
